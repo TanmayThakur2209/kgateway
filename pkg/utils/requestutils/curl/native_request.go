@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -142,7 +143,11 @@ func (c *requestConfig) buildURL() string {
 		path = "/" + path
 	}
 
-	baseURL := fmt.Sprintf("%s://%s:%d%s", c.scheme, urlHost(c.host), c.port, path)
+	host := c.host
+	if c.sni != "" {
+		host = c.sni
+	}
+	baseURL := fmt.Sprintf("%s://%s:%d%s", c.scheme, urlHost(host), c.port, path)
 
 	if len(c.queryParameters) > 0 {
 		values := url.Values{}
@@ -211,7 +216,23 @@ func (c *requestConfig) buildHTTPClient() *http.Client {
 }
 
 func (c *requestConfig) buildDialer() func(context.Context, string, string) (net.Conn, error) {
+	targetAddr := ""
+	if c.sni != "" {
+		targetAddr = net.JoinHostPort(c.host, strconv.Itoa(c.port))
+	}
+	dialAddr := func(addr string) string {
+		if targetAddr != "" {
+			return targetAddr
+		}
+		return addr
+	}
+
 	if c.dialContext != nil {
+		if targetAddr != "" {
+			return func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return c.dialContext(ctx, network, dialAddr(addr))
+			}
+		}
 		return c.dialContext
 	}
 
@@ -226,19 +247,19 @@ func (c *requestConfig) buildDialer() func(context.Context, string, string) (net
 	// Handle IPv4/IPv6 restrictions
 	if c.ipv4Only {
 		return func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "tcp4", addr)
+			return dialer.DialContext(ctx, "tcp4", dialAddr(addr))
 		}
 	}
 	if c.ipv6Only {
 		return func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "tcp6", addr)
+			return dialer.DialContext(ctx, "tcp6", dialAddr(addr))
 		}
 	}
 
-	// Handle SNI with custom host resolution
-	// TODO
 	if c.sni != "" {
-		panic("sni is not implemented")
+		return func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, dialAddr(addr))
+		}
 	}
 
 	return dialer.DialContext

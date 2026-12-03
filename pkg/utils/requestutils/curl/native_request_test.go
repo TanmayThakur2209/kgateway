@@ -83,3 +83,34 @@ func TestExecuteRequestWithFormBody(t *testing.T) {
 	assert.Equal(t, "application/x-www-form-urlencoded", gotContentType)
 	assert.Equal(t, "hello", gotBody)
 }
+
+func TestExecuteRequestWithSni(t *testing.T) {
+	type requestInfo struct {
+		host       string
+		serverName string
+	}
+	requests := make(chan requestInfo, 1)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- requestInfo{host: r.Host, serverName: r.TLS.ServerName}
+	}))
+	defer server.Close()
+
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	require.NoError(t, err)
+	portNum, err := strconv.Atoi(port)
+	require.NoError(t, err)
+
+	resp, err := ExecuteRequest(
+		WithScheme("https"),
+		WithHost(host),
+		WithPort(portNum),
+		WithSni("custom.test"),
+		IgnoreServerCert(),
+	)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	got := <-requests
+	assert.Equal(t, "custom.test:"+port, got.host)
+	assert.Equal(t, "custom.test", got.serverName)
+}
